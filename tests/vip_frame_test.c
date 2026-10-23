@@ -49,6 +49,8 @@ static void reg_w(uint32 reg, uint16 v)
    VIP_Write16(0, 0x5F800 + reg, v);
 }
 
+static int uniform_column_table;
+
 static void fill_vram(void)
 {
    uint32 a;
@@ -60,6 +62,15 @@ static void fill_vram(void)
 
    for(a = 0x20000; a < 0x40000; a += 2)
       VIP_Write16(0, a, (uint16)rng());
+
+   /* One repeat count for every column: one brightness table per frame. */
+   if(uniform_column_table)
+   {
+      uint16 ct = (uint16)((rng() & 0x0F00) | 0x00FF);
+
+      for(a = 0x3DC00; a < 0x3E000; a += 2)
+         VIP_Write16(0, a, ct);
+   }
 
    /* Worlds 31..last are live, the one below ends the list. */
    last = (int)(rng() % 24);
@@ -123,23 +134,28 @@ struct test_config
    uint32 prescale;
    uint32 separation;
    uint32 lcolor, rcolor;
+   int uniform;
 };
 
 static const struct test_config configs[] =
 {
-   { "anaglyph",       VB3DMODE_ANAGLYPH,   0, 1, 0,  0xFF0000, 0x0000FF },
-   { "anaglyph_slow",  VB3DMODE_ANAGLYPH,   0, 1, 0,  0xFF4000, 0x40FFFF },
-   { "cscope",         VB3DMODE_CSCOPE,     0, 1, 0,  0xFF0000, 0x0000FF },
-   { "cscope_rev",     VB3DMODE_CSCOPE,     1, 1, 0,  0xFF0000, 0x0000FF },
-   { "sbs",            VB3DMODE_SIDEBYSIDE, 0, 1, 0,  0xFF0000, 0x0000FF },
-   { "sbs_rev_sep",    VB3DMODE_SIDEBYSIDE, 1, 1, 37, 0xFF0000, 0x0000FF },
-   { "vli",            VB3DMODE_VLI,        0, 1, 0,  0xFF0000, 0x0000FF },
-   { "vli_rev",        VB3DMODE_VLI,        1, 1, 0,  0xFF0000, 0x0000FF },
-   { "hli",            VB3DMODE_HLI,        0, 1, 0,  0xFF0000, 0x0000FF },
-   { "hli_rev",        VB3DMODE_HLI,        1, 1, 0,  0xFF0000, 0x0000FF },
-   { "vli_ps2",        VB3DMODE_VLI,        0, 2, 0,  0xFF0000, 0x0000FF },
-   { "hli_rev_ps2",    VB3DMODE_HLI,        1, 2, 0,  0xFF0000, 0x0000FF },
-   { "hli_ps5",        VB3DMODE_HLI,        0, 5, 0,  0xFF0000, 0x0000FF }
+   { "anaglyph",       VB3DMODE_ANAGLYPH,   0, 1, 0,  0xFF0000, 0x0000FF, 0 },
+   { "anaglyph_slow",  VB3DMODE_ANAGLYPH,   0, 1, 0,  0xFF4000, 0x40FFFF, 0 },
+   { "cscope",         VB3DMODE_CSCOPE,     0, 1, 0,  0xFF0000, 0x0000FF, 0 },
+   { "cscope_rev",     VB3DMODE_CSCOPE,     1, 1, 0,  0xFF0000, 0x0000FF, 0 },
+   { "sbs",            VB3DMODE_SIDEBYSIDE, 0, 1, 0,  0xFF0000, 0x0000FF, 0 },
+   { "sbs_rev_sep",    VB3DMODE_SIDEBYSIDE, 1, 1, 37, 0xFF0000, 0x0000FF, 0 },
+   { "vli",            VB3DMODE_VLI,        0, 1, 0,  0xFF0000, 0x0000FF, 0 },
+   { "vli_rev",        VB3DMODE_VLI,        1, 1, 0,  0xFF0000, 0x0000FF, 0 },
+   { "hli",            VB3DMODE_HLI,        0, 1, 0,  0xFF0000, 0x0000FF, 0 },
+   { "hli_rev",        VB3DMODE_HLI,        1, 1, 0,  0xFF0000, 0x0000FF, 0 },
+   { "vli_ps2",        VB3DMODE_VLI,        0, 2, 0,  0xFF0000, 0x0000FF, 0 },
+   { "hli_rev_ps2",    VB3DMODE_HLI,        1, 2, 0,  0xFF0000, 0x0000FF, 0 },
+   { "hli_ps5",        VB3DMODE_HLI,        0, 5, 0,  0xFF0000, 0x0000FF, 0 },
+   { "anaglyph_uni",   VB3DMODE_ANAGLYPH,   0, 1, 0,  0xFF0000, 0x0000FF, 1 },
+   { "anaglyph_2d",    VB3DMODE_ANAGLYPH,   0, 1, 0,  0xFFFFFF, 0x000000, 0 },
+   { "anaglyph_2d_uni",VB3DMODE_ANAGLYPH,   0, 1, 0,  0xFFFFFF, 0x000000, 1 },
+   { "anaglyph_rev_2d",VB3DMODE_ANAGLYPH,   1, 1, 0,  0xFFFFFF, 0x000000, 1 }
 };
 
 static uint32 run_config(const struct test_config *c, int instant, struct MDFN_Surface *surf)
@@ -149,6 +165,9 @@ static uint32 run_config(const struct test_config *c, int instant, struct MDFN_S
    int frame;
 
    rng_state = 0x9E3779B9u ^ (c->mode * 977u) ^ (c->prescale << 8) ^ c->separation;
+   if(c->uniform || !c->rcolor)
+      rng_state ^= (c->uniform << 4) ^ (c->rcolor ? 0 : 0x55u) ^ ((uint32)c->reverse << 12);
+   uniform_column_table = c->uniform;
 
    VIP_Init();
    VIP_Power();

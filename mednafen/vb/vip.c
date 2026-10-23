@@ -1335,6 +1335,196 @@ static void CopyFBEyeInstant(int lr, vb_pixel *base, int32 row_step, uint32 rows
    }
 }
 
+/* An eye whose brightness colours are all black adds nothing to anaglyph
+ * output (the 2D presets draw one eye black). */
+static bool InstantEyeUsed(int lr)
+{
+   int g;
+   for(g = 0; g < 96; g++)
+      if(InstantCLUT[lr][g][0] | InstantCLUT[lr][g][1] | InstantCLUT[lr][g][2] | InstantCLUT[lr][g][3])
+         return true;
+   return false;
+}
+
+#if defined(WANT_32BPP) && defined(__ARM_NEON) && !defined(__ARM_BIG_ENDIAN)
+#include <arm_neon.h>
+#define VIP_ANAGLYPH_NEON 1
+
+/* One colour table per eye for the whole frame. */
+static bool InstantEyeUniform(int lr)
+{
+   int g;
+   for(g = 1; g < 96; g++)
+      if(memcmp(InstantCLUT[lr][g], InstantCLUT[lr][0], sizeof(InstantCLUT[lr][0])))
+         return false;
+   return true;
+}
+
+/* 8 pixels per step: the 2-bit indices select each byte of the four colours
+ * with vtbl, and vst4 interleaves the byte planes into 32-bit pixels. fb_b is
+ * NULL when only one eye adds anything. */
+static void CopyFBAnaglyphInstantNEON(uint32 *pixels, int32 pitch,
+      const uint8 *fb_a, const uint32 *clut_a, const uint8 *fb_b, const uint32 *clut_b)
+{
+   uint8 src[2][384];
+   uint8 tab[2][4][8];
+   uint8x8_t ta[4], tb[4];
+   int32 yb, x;
+   int k, i, sub;
+
+   for(k = 0; k < 4; k++)
+   {
+      for(i = 0; i < 8; i++)
+      {
+         tab[0][k][i] = i < 4 ? (uint8)(clut_a[i] >> (8 * k)) : 0;
+         tab[1][k][i] = (i < 4 && fb_b) ? (uint8)(clut_b[i] >> (8 * k)) : 0;
+      }
+      ta[k] = vld1_u8(tab[0][k]);
+      tb[k] = vld1_u8(tab[1][k]);
+   }
+
+   for(yb = 0; yb < 56; yb++)
+   {
+      for(x = 0; x < 384; x++)
+         src[0][x] = fb_a[64 * x + yb];
+      if(fb_b)
+         for(x = 0; x < 384; x++)
+            src[1][x] = fb_b[64 * x + yb];
+
+      for(x = 0; x < 384; x += 8)
+      {
+         const uint8x8_t a = vld1_u8(&src[0][x]);
+         const uint8x8_t b = vld1_u8(&src[1][x]);
+
+         for(sub = 0; sub < 4; sub++)
+         {
+            const int8x8_t sh   = vdup_n_s8((int8)(-2 * sub));
+            const uint8x8_t ia  = vand_u8(vshl_u8(a, sh), vdup_n_u8(3));
+            uint8x8x4_t px;
+
+            if(fb_b)
+            {
+               const uint8x8_t ib = vand_u8(vshl_u8(b, sh), vdup_n_u8(3));
+               for(k = 0; k < 4; k++)
+                  px.val[k] = vorr_u8(vtbl1_u8(ta[k], ia), vtbl1_u8(tb[k], ib));
+            }
+            else
+               for(k = 0; k < 4; k++)
+                  px.val[k] = vtbl1_u8(ta[k], ia);
+            vst4_u8((uint8 *)(pixels + (yb * 4 + sub) * pitch + x), px);
+         }
+      }
+   }
+}
+#endif
+
+/* Anaglyph: both eyes combined in one pass, each pixel written once. */
+static void CopyFBAnaglyphInstant(vb_pixel *pixels, int32 pitch)
+{
+   const uint8 *fb_l = FB[DisplayFB][0];
+   const uint8 *fb_r = FB[DisplayFB][1];
+   const bool use_l  = InstantEyeUsed(0);
+   const bool use_r  = InstantEyeUsed(1);
+   int32 yb, c;
+
+   if(!use_l && !use_r)
+   {
+      for(yb = 0; yb < 224; yb++)
+         memset(pixels + yb * pitch, 0, 384 * sizeof(vb_pixel));
+      return;
+   }
+
+#ifdef VIP_ANAGLYPH_NEON
+   if(InstantEyeUniform(0) && InstantEyeUniform(1))
+   {
+      if(use_l && use_r)
+         CopyFBAnaglyphInstantNEON(pixels, pitch, fb_l, InstantCLUT[0][0], fb_r, InstantCLUT[1][0]);
+      else if(use_l)
+         CopyFBAnaglyphInstantNEON(pixels, pitch, fb_l, InstantCLUT[0][0], NULL, NULL);
+      else
+         CopyFBAnaglyphInstantNEON(pixels, pitch, fb_r, InstantCLUT[1][0], NULL, NULL);
+      return;
+   }
+#endif
+
+   if(!use_l || !use_r)
+   {
+      const int lr        = use_l ? 0 : 1;
+      const uint8 *fb_src = FB[DisplayFB][lr];
+
+      for(yb = 0; yb < 56; yb++)
+      {
+         vb_pixel *row = pixels + (yb * 4) * pitch;
+
+         for(c = 0; c < 384; c++)
+         {
+            const uint32 *cl = InstantCLUT[lr][c >> 2];
+            uint32 b         = fb_src[64 * c + yb];
+            vb_pixel *t      = row + c;
+
+            t[0]         = (vb_pixel)cl[b & 3];
+            t[pitch]     = (vb_pixel)cl[(b >> 2) & 3];
+            t[pitch * 2] = (vb_pixel)cl[(b >> 4) & 3];
+            t[pitch * 3] = (vb_pixel)cl[(b >> 6) & 3];
+         }
+      }
+      return;
+   }
+
+   for(yb = 0; yb < 56; yb++)
+   {
+      vb_pixel *row = pixels + (yb * 4) * pitch;
+
+      for(c = 0; c < 384; c++)
+      {
+         const uint32 *cl = InstantCLUT[0][c >> 2];
+         const uint32 *cr = InstantCLUT[1][c >> 2];
+         uint32 bl        = fb_l[64 * c + yb];
+         uint32 br        = fb_r[64 * c + yb];
+         vb_pixel *t      = row + c;
+         int k;
+
+         for(k = 0; k < 4; k++)
+         {
+            *t  = (vb_pixel)(cl[bl & 3] | cr[br & 3]);
+            bl >>= 2;
+            br >>= 2;
+            t   += pitch;
+         }
+      }
+   }
+}
+
+static void CopyFBAnaglyphSlowInstant(vb_pixel *pixels, int32 pitch)
+{
+   const uint8 *fb_l = FB[DisplayFB][0];
+   const uint8 *fb_r = FB[DisplayFB][1];
+   int32 yb, c;
+
+   for(yb = 0; yb < 56; yb++)
+   {
+      vb_pixel *row = pixels + (yb * 4) * pitch;
+
+      for(c = 0; c < 384; c++)
+      {
+         const uint32 *cl = InstantCLUT[0][c >> 2];
+         const uint32 *cr = InstantCLUT[1][c >> 2];
+         uint32 bl        = fb_l[64 * c + yb];
+         uint32 br        = fb_r[64 * c + yb];
+         vb_pixel *t      = row + c;
+         int k;
+
+         for(k = 0; k < 4; k++)
+         {
+            *t  = (vb_pixel)AnaSlowColorLUT[cl[bl & 3]][cr[br & 3]];
+            bl >>= 2;
+            br >>= 2;
+            t   += pitch;
+         }
+      }
+   }
+}
+
 static void CopyFBToTargetInstant(void)
 {
    const int32 pitch = surface->pitchinpix;
@@ -1433,50 +1623,11 @@ static void CopyFBToTargetInstant(void)
          break;
 
       default:
-      {
-         /* Anaglyph: both eyes combined in one pass. */
-         const uint8 *fb_l = FB[DisplayFB][0];
-         const uint8 *fb_r = FB[DisplayFB][1];
-         const bool slow   = (CopyFBColumnToTarget == CopyFBColumnToTarget_AnaglyphSlow);
-         int32 yb, c;
-
-         for(yb = 0; yb < 56; yb++)
-         {
-            vb_pixel *row = pixels + (yb * 4) * pitch;
-
-            for(c = 0; c < 384; c++)
-            {
-               const uint32 *cl = InstantCLUT[0][c >> 2];
-               const uint32 *cr = InstantCLUT[1][c >> 2];
-               uint32 bl        = fb_l[64 * c + yb];
-               uint32 br        = fb_r[64 * c + yb];
-               vb_pixel *t      = row + c;
-               int k;
-
-               if(slow)
-               {
-                  for(k = 0; k < 4; k++)
-                  {
-                     *t  = (vb_pixel)AnaSlowColorLUT[cl[bl & 3]][cr[br & 3]];
-                     bl >>= 2;
-                     br >>= 2;
-                     t   += pitch;
-                  }
-               }
-               else
-               {
-                  for(k = 0; k < 4; k++)
-                  {
-                     *t  = (vb_pixel)(cl[bl & 3] | cr[br & 3]);
-                     bl >>= 2;
-                     br >>= 2;
-                     t   += pitch;
-                  }
-               }
-            }
-         }
+         if(CopyFBColumnToTarget == CopyFBColumnToTarget_AnaglyphSlow)
+            CopyFBAnaglyphSlowInstant(pixels, pitch);
+         else
+            CopyFBAnaglyphInstant(pixels, pitch);
          break;
-      }
    }
 }
 
