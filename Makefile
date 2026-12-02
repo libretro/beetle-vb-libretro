@@ -289,6 +289,23 @@ else ifeq ($(platform), switch)
    include $(LIBTRANSISTOR_HOME)/libtransistor.mk
    STATIC_LINKING=1
 
+# Nintendo Switch 2 (libounce)
+else ifeq ($(platform), libounce)
+	include $(DEVKITPRO)/libounce/switch2_rules
+	TARGET := $(TARGET_NAME)_libretro_$(platform).elf
+	TARGET_NRO := $(TARGET:.elf=.nro)
+
+	# CPPFLAGS is from toolchain
+	CFLAGS += -O3 -fomit-frame-pointer $(CPPFLAGS)
+	CFLAGS += -DHAVE_LIBNX
+	CFLAGS += -ftree-vectorize
+
+	CXXFLAGS += $(CFLAGS)
+
+	fpic = -fPIC
+	LDFLAGS += -shared
+	LDFLAGS += -Wl,-soname,$(TARGET_NRO)
+
 # Nintendo Game Cube / Wii / WiiU
 else ifneq (,$(filter $(platform), ngc wii wiiu))
    TARGET := $(TARGET_NAME)_libretro_$(platform).a
@@ -563,6 +580,10 @@ OBJECTS := $(SOURCES_CXX:.cpp=.o) $(SOURCES_C:.c=.o)
 
 all: $(TARGET)
 
+ifeq ($(platform), libounce)
+all: $(TARGET_NRO)
+endif
+
 ifeq ($(DEBUG),1)
    FLAGS += -O0 -g
 else
@@ -639,7 +660,7 @@ endif
 	$(CC) -c $(OBJOUT)$@ $< $(CPPFLAGS) $(CFLAGS)
 
 clean:
-	rm -f $(TARGET) $(OBJECTS)
+	rm -f $(TARGET) $(TARGET_NRO) $(OBJECTS)
 
 install:
 	install -D -m 755 $(TARGET) $(DESTDIR)$(libdir)/$(LIBRETRO_DIR)/$(TARGET)
