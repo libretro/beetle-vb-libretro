@@ -48,4 +48,23 @@ static INLINE void StoreU16_LE(uint16 *a, const uint16 v)
 #endif
 }
 
+static INLINE uint32 LoadU32_LE(const uint32 *a)
+{
+#ifdef MSB_FIRST
+   uint32 tmp = *a;
+   return (tmp >> 24) | ((tmp >> 8) & 0xFF00) | ((tmp << 8) & 0xFF0000) | (tmp << 24);
+#else
+   return *a;
+#endif
+}
+
+static INLINE void StoreU32_LE(uint32 *a, const uint32 v)
+{
+#ifdef MSB_FIRST
+   *a = (v >> 24) | ((v >> 8) & 0xFF00) | ((v << 8) & 0xFF0000) | (v << 24);
+#else
+   *a = v;
+#endif
+}
+
 #endif

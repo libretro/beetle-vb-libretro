@@ -4,6 +4,11 @@
 #define FAST_RD16(A) (!RB_AccurateMode && DataFastR[FAST_REGION(A)].base ? LoadU16_LE((uint16 *)&DataFastR[FAST_REGION(A)].base[(A) & DataFastR[FAST_REGION(A)].mask]) : MemRead16(timestamp, (A)))
 #define FAST_WR8(A, V) do { const uint32 fa_ = (A); if (!RB_AccurateMode && DataFastW[FAST_REGION(fa_)].base) { DataFastW[FAST_REGION(fa_)].base[fa_ & DataFastW[FAST_REGION(fa_)].mask] = (V); DataFastWrites++; } else MemWrite8(timestamp, fa_, (V)); } while (0)
 #define FAST_WR16(A, V) do { const uint32 fa_ = (A); if (!RB_AccurateMode && DataFastW[FAST_REGION(fa_)].base) { StoreU16_LE((uint16 *)&DataFastW[FAST_REGION(fa_)].base[fa_ & DataFastW[FAST_REGION(fa_)].mask], (V)); DataFastWrites++; } else MemWrite16(timestamp, fa_, (V)); } while (0)
+/* Whole words: regions are mirrored in power-of-two blocks of at least 64 KiB,
+ * so an aligned word never straddles a mirror. Outside direct regions, the
+ * two halfword accesses go through the handlers as before. */
+#define FAST_RD32(A) (!RB_AccurateMode && DataFastR[FAST_REGION(A)].base ? LoadU32_LE((uint32 *)&DataFastR[FAST_REGION(A)].base[(A) & DataFastR[FAST_REGION(A)].mask]) : (MemRead16(timestamp, (A)) | (MemRead16(timestamp, (A) | 2) << 16)))
+#define FAST_WR32(A, V) do { const uint32 fa_ = (A); const uint32 fv_ = (V); if (!RB_AccurateMode && DataFastW[FAST_REGION(fa_)].base) { StoreU32_LE((uint32 *)&DataFastW[FAST_REGION(fa_)].base[fa_ & DataFastW[FAST_REGION(fa_)].mask], fv_); DataFastWrites++; } else { MemWrite16(timestamp, fa_, fv_ & 0xFFFF); MemWrite16(timestamp, fa_ | 2, fv_ >> 16); } } while (0)
 /* V810 Emulator
  *
  * Copyright (C) 2006 David Tucker
@@ -629,7 +634,7 @@
 			}
 			else
 			{
-                         SetPREG(arg3, FAST_RD16(tmp2) | (FAST_RD16(tmp2 | 2) << 16));
+                         SetPREG(arg3, FAST_RD32(tmp2));
 
                          if(lastop >= 0)
                          {
@@ -687,8 +692,7 @@
 	     }
 	     else
 	     {
-              FAST_WR16(tmp2, P_REG[arg1] & 0xFFFF);
-              FAST_WR16(tmp2 | 2, P_REG[arg1] >> 16);
+              FAST_WR32(tmp2, P_REG[arg1]);
 
               if(lastop == LASTOP_ST)
 	      {
