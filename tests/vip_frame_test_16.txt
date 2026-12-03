@@ -24,3 +24,11 @@ hli_rev_ps2 ccf07ea5
 hli_rev_ps2_instant 96b84f75
 hli_ps5 5f60fbb5
 hli_ps5_instant be5a830f
+anaglyph_uni c33b4303
+anaglyph_uni_instant 8c213085
+anaglyph_2d f38497dc
+anaglyph_2d_instant ccf53a47
+anaglyph_2d_uni df9d25a2
+anaglyph_2d_uni_instant e5beb6c6
+anaglyph_rev_2d 766e83b3
+anaglyph_rev_2d_instant 92333dd9
