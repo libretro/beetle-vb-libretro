@@ -265,7 +265,9 @@ void VIP_Set3DMode(uint32 mode, bool reverse, uint32 prescale, uint32 sbs_separa
 
    VidSettingsDirty = true;
 
-   for(p = 0; p < 256; p++)
+   /* HLILUT packs 4 * prescale 2-bit pixels into 32 bits; the HLI path only
+    * reads it for prescale <= 4. */
+   for(p = 0; prescale <= 4 && p < 256; p++)
    {
       unsigned i, ps, shifty;
       uint8 s[4];
@@ -786,6 +788,16 @@ void VIP_Write16(int32 timestamp, uint32 A, uint16 V)
 }
 
 static struct MDFN_Surface *surface;
+
+/* The libretro surface holds 16-bit pixels in pixels16 on WANT_16BPP builds,
+ * 32-bit pixels in pixels otherwise. */
+#if defined(WANT_16BPP)
+typedef uint16 vb_pixel;
+#define VB_SURFACE_PIXELS(s) ((s)->pixels16)
+#else
+typedef uint32 vb_pixel;
+#define VB_SURFACE_PIXELS(s) ((s)->pixels)
+#endif
 static bool skip;
 
 void VIP_StartFrame(EmulateSpecStruct *espec)
@@ -833,9 +845,9 @@ void VIP_StartFrame(EmulateSpecStruct *espec)
    if(VidSettingsDirty)
    {
 #if defined(WANT_32BPP)
-	  memset(surface->pixels, 0, surface->pitch32 * surface->h * 4);
+	  memset(surface->pixels, 0, surface->pitchinpix * surface->h * 4);
 #elif defined(WANT_16BPP)
-	  memset(surface->pixels16, 0, surface->pitch32 * surface->h * 2);
+	  memset(surface->pixels16, 0, surface->pitchinpix * surface->h * 2);
 #endif
 
       VidSettingsDirty = false;
@@ -856,13 +868,7 @@ static INLINE void CopyFBColumnToTarget_Anaglyph_BASE(const bool DisplayActive_a
    int y, y_sub;
    const int fb = DisplayFB;
 
-#if defined(WANT_8BPP)
-   uint8  *target = surface->pixels8  + Column;
-#elif defined(WANT_16BPP)
-   uint16 *target = surface->pixels16 + Column;
-#else
-   uint32 *target = surface->pixels   + Column;
-#endif
+   vb_pixel *target = VB_SURFACE_PIXELS(surface) + Column;
    const int32 pitchinpix = surface->pitchinpix;
    const uint8 *fb_source = &FB[fb][lr][64 * Column];
 
@@ -903,31 +909,13 @@ static INLINE void CopyFBColumnToTarget_Anaglyph_BASE(const bool DisplayActive_a
          }
       }
    }
-   else
+   else if (!lr)
    {
-      if (lr)
+      /* Display off: the left eye clears, ORing the right eye's 0 is a no-op. */
+      for(y = 224; y; y--)
       {
-         for(y = 56; y; y--)
-         {
-            for(y_sub = 4; y_sub; y_sub--)
-            {
-               *target      |= 0;
-               target       += pitchinpix;
-            }
-            fb_source++;
-         }
-      }
-      else
-      {
-         for(y = 56; y; y--)
-         {
-            for(y_sub = 4; y_sub; y_sub--)
-            {
-               *target       = 0;
-               target       += pitchinpix;
-            }
-            fb_source++;
-         }
+         *target       = 0;
+         target       += pitchinpix;
       }
    }
 }
@@ -974,25 +962,19 @@ static INLINE void CopyFBColumnToTarget_AnaglyphSlow_BASE(const bool DisplayActi
       else
       {
          int y;
-         for(y = 56; y; y--)
+         for(y = 224; y; y--)
          {
-            int y_sub;
-
-            for(y_sub = 4; y_sub; y_sub--)
-            {
-               *target       = 0;
-               target++;
-            }
-            fb_source++;
+            *target       = 0;
+            target++;
          }
       }
    }
    else
    {
       int y;
-      uint32         *target = surface->pixels + Column;
+      vb_pixel       *target = VB_SURFACE_PIXELS(surface) + Column;
       const uint32 *left_src = AnaSlowBuf[Column];
-      const int32    pitch32 = surface->pitch32;
+      const int32    pitchinpix = surface->pitchinpix;
 
       for(y = 56; y; y--)
       {
@@ -1008,7 +990,7 @@ static INLINE void CopyFBColumnToTarget_AnaglyphSlow_BASE(const bool DisplayActi
             *target       = pixel;
 
             source_bits >>= 2;
-            target       += pitch32;
+            target       += pitchinpix;
             left_src++;
          }
          fb_source++;
@@ -1034,8 +1016,8 @@ static void CopyFBColumnToTarget_CScope_BASE(const bool DisplayActive_arg, const
 
    if(dest_lr)
    {
-      uint32 *target = surface->pixels + (512 - 16 - 1) + (Column) 
-         * surface->pitch32;
+      vb_pixel *target = VB_SURFACE_PIXELS(surface) + (512 - 16 - 1) + (Column)
+         * surface->pitchinpix;
       if(DisplayActive_arg)
       {
          for(y = 56; y; y--)
@@ -1053,20 +1035,16 @@ static void CopyFBColumnToTarget_CScope_BASE(const bool DisplayActive_arg, const
       }
       else
       {
-         for(y = 56; y; y--)
+         for(y = 224; y; y--)
          {
-            for(y_sub = 4; y_sub; y_sub--)
-            {
-               *target       = 0;
-               target--;
-            }
-            fb_source++;
+            *target       = 0;
+            target--;
          }
       }
    }
    else
    {
-      uint32 *target = surface->pixels + 16 + (383 - Column) * surface->pitch32;
+      vb_pixel *target = VB_SURFACE_PIXELS(surface) + 16 + (383 - Column) * surface->pitchinpix;
       if(DisplayActive_arg)
       {
          for(y = 56; y; y--)
@@ -1084,14 +1062,10 @@ static void CopyFBColumnToTarget_CScope_BASE(const bool DisplayActive_arg, const
       }
       else
       {
-         for(y = 56; y; y--)
+         for(y = 224; y; y--)
          {
-            for(y_sub = 4; y_sub; y_sub--)
-            {
-               *target       = 0;
-               target++;
-            }
-            fb_source++;
+            *target       = 0;
+            target++;
          }
       }
    }
@@ -1110,8 +1084,8 @@ static void CopyFBColumnToTarget_CScope(void)
 static void CopyFBColumnToTarget_SideBySide_BASE(const bool DisplayActive_arg, const int lr, const int dest_lr)
 {
    const int fb = DisplayFB;
-   uint32 *target = surface->pixels + Column + (dest_lr ? (384 + VBSBS_Separation) : 0);
-   const int32 pitch32 = surface->pitch32;
+   vb_pixel *target = VB_SURFACE_PIXELS(surface) + Column + (dest_lr ? (384 + VBSBS_Separation) : 0);
+   const int32 pitchinpix = surface->pitchinpix;
    const uint8 *fb_source = &FB[fb][lr][64 * Column];
 
    if(DisplayActive_arg)
@@ -1126,7 +1100,7 @@ static void CopyFBColumnToTarget_SideBySide_BASE(const bool DisplayActive_arg, c
          {
             *target       = BrightCLUT[lr][source_bits & 3];
             source_bits >>= 2;
-            target       += pitch32;
+            target       += pitchinpix;
          }
          fb_source++;
       }
@@ -1134,16 +1108,10 @@ static void CopyFBColumnToTarget_SideBySide_BASE(const bool DisplayActive_arg, c
    else
    {
       int y;
-      for(y = 56; y; y--)
+      for(y = 224; y; y--)
       {
-         int y_sub;
-
-         for(y_sub = 4; y_sub; y_sub--)
-         {
-            *target       = 0;
-            target       += pitch32;
-         }
-         fb_source++;
+         *target       = 0;
+         target       += pitchinpix;
       }
    }
 }
@@ -1161,8 +1129,8 @@ static void CopyFBColumnToTarget_SideBySide(void)
 static INLINE void CopyFBColumnToTarget_VLI_BASE(const bool DisplayActive_arg, const int lr, const int dest_lr)
 {
    const int fb           = DisplayFB;
-   uint32 *target         = surface->pixels + Column * 2 * VBPrescale + dest_lr;
-   const int32 pitch32    = surface->pitch32;
+   vb_pixel *target       = VB_SURFACE_PIXELS(surface) + Column * 2 * VBPrescale + dest_lr;
+   const int32 pitchinpix    = surface->pitchinpix;
    const uint8 *fb_source = &FB[fb][lr][64 * Column];
 
    if(DisplayActive_arg)
@@ -1181,7 +1149,7 @@ static INLINE void CopyFBColumnToTarget_VLI_BASE(const bool DisplayActive_arg, c
                target[ps * 2] = tv;
 
             source_bits >>= 2;
-            target += pitch32;
+            target += pitchinpix;
          }
          fb_source++;
       }
@@ -1189,20 +1157,14 @@ static INLINE void CopyFBColumnToTarget_VLI_BASE(const bool DisplayActive_arg, c
    else
    {
       int y;
-      for(y = 56; y; y--)
+      for(y = 224; y; y--)
       {
-         int y_sub;
+         uint32 ps;
+         uint32 tv = 0;
+         for(ps = 0; ps < VBPrescale; ps++)
+            target[ps * 2] = tv;
 
-         for(y_sub = 4; y_sub; y_sub--)
-         {
-            uint32 ps;
-            uint32 tv = 0;
-            for(ps = 0; ps < VBPrescale; ps++)
-               target[ps * 2] = tv;
-
-            target       += pitch32;
-         }
-         fb_source++;
+         target       += pitchinpix;
       }
    }
 }
@@ -1220,8 +1182,8 @@ static void CopyFBColumnToTarget_VLI(void)
 static INLINE void CopyFBColumnToTarget_HLI_BASE(const bool DisplayActive_arg, const int lr, const int dest_lr)
 {
    const int fb = DisplayFB;
-   const int32 pitch32 = surface->pitch32;
-   uint32 *target = surface->pixels + Column + dest_lr * pitch32;
+   const int32 pitchinpix = surface->pitchinpix;
+   vb_pixel *target = VB_SURFACE_PIXELS(surface) + Column + dest_lr * pitchinpix;
    const uint8 *fb_source = &FB[fb][lr][64 * Column];
 
    if(VBPrescale <= 4)
@@ -1239,7 +1201,7 @@ static INLINE void CopyFBColumnToTarget_HLI_BASE(const bool DisplayActive_arg, c
             else
                *target = 0;
 
-            target += pitch32 * 2;
+            target += pitchinpix * 2;
             source_bits >>= 2;
          }
          fb_source++;
@@ -1263,7 +1225,7 @@ static INLINE void CopyFBColumnToTarget_HLI_BASE(const bool DisplayActive_arg, c
                else
                   *target = 0;
 
-               target += pitch32 * 2;
+               target += pitchinpix * 2;
             }
 
             source_bits >>= 2;

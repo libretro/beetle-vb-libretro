@@ -1,0 +1,40 @@
+name: VIP regression tests
+
+on:
+  push:
+  pull_request:
+
+jobs:
+  vip-tests:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Frame test (O2)
+        run: make -C tests check CFLAGS=-O2
+
+      - name: Frame test (ASan + UBSan)
+        run: |
+          make -C tests clean
+          make -C tests check CFLAGS="-O1 -g -fsanitize=address,undefined -fno-sanitize-recover=all -fno-omit-frame-pointer"
+
+      - name: C89 lane (vip.c, 16 and 32 bpp)
+        run: |
+          for bpp in "-DWANT_32BPP" "-DWANT_16BPP -DFRONTEND_SUPPORTS_RGB565"; do
+            gcc -std=c89 -ansi -pedantic -Werror=pedantic -Werror=declaration-after-statement \
+                -Wno-long-long -Wno-variadic-macros -fsyntax-only $bpp \
+                -I. -Imednafen -Imednafen/include -Ilibretro-common/include mednafen/vb/vip.c
+          done
+
+      - name: Core build (32 and 16 bpp)
+        run: |
+          make -j"$(nproc)"
+          make clean
+          make -j"$(nproc)" NEED_BPP=16 FRONTEND_SUPPORTS_RGB565=1
+
+      - name: Frame test build (mingw-w64)
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y gcc-mingw-w64-x86-64
+          make -C tests clean
+          make -C tests all CC=x86_64-w64-mingw32-gcc EXE=.exe

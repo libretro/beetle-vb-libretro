@@ -50,29 +50,25 @@ struct MDFN_PixelFormat
  unsigned int bpp;
  unsigned int colorspace;
 
- uint8 Rshift;  // Bit position of the lowest bit of the red component
- uint8 Gshift;  // [...] green component
- uint8 Bshift;  // [...] blue component
- uint8 Ashift;  // [...] alpha component.
-}; // MDFN_PixelFormat;
+ uint8 Rshift;  /* Bit position of the lowest bit of the red component */
+ uint8 Gshift;  /* [...] green component */
+ uint8 Bshift;  /* [...] blue component */
+ uint8 Ashift;  /* [...] alpha component. */
+}; /* MDFN_PixelFormat; */
 
-// Supports 32-bit RGBA
-//  16-bit is WIP
-struct MDFN_Surface //typedef struct
+/* Supports 32-bit RGBA */
+/* 16-bit is WIP */
+struct MDFN_Surface /* typedef struct */
 {
    uint8  *pixels8;
    uint16 *pixels16;
    uint32 *pixels;
 
-   // w, h, and pitch32 should always be > 0
+   /* w, h, and pitchinpix should always be > 0 */
    int32 w;
    int32 h;
 
-   union
-   {
-      int32 pitch32; // In pixels, not in bytes.
-      int32 pitchinpix;	// New name, new code should use this.
-   };
+   int32 pitchinpix; /* In pixels, not in bytes. */
 
    struct MDFN_PixelFormat format;
 };

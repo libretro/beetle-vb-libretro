@@ -119,8 +119,9 @@ static void DrawAffine(uint8 *target, uint16 RealY, bool lr, uint32 ParamBase, u
  const uint32 SourceX_Size = 512 * BGMap_XCount;
  const uint32 SourceY_Size = 512 * BGMap_YCount;
 
- const uint16 *param_ptr = &DRAM[(ParamBase + 8 * (RealY - DestY)) & 0xFFFF];
- int16 mx = param_ptr[0], mp = (ParallaxDisabled ? 0 : param_ptr[1]), my = param_ptr[2], dx = param_ptr[3], dy = param_ptr[4];
+ /* Each parameter halfword wraps within DRAM on its own. */
+ const uint32 param_idx = ParamBase + 8 * (RealY - DestY);
+ int16 mx = DRAM[param_idx & 0xFFFF], mp = (ParallaxDisabled ? 0 : DRAM[(param_idx + 1) & 0xFFFF]), my = DRAM[(param_idx + 2) & 0xFFFF], dx = DRAM[(param_idx + 3) & 0xFFFF], dy = DRAM[(param_idx + 4) & 0xFFFF];
 
  uint32 SourceX, SourceY;
  uint32 SourceX_Mask, SourceY_Mask;
@@ -134,8 +135,8 @@ static void DrawAffine(uint8 *target, uint16 RealY, bool lr, uint32 ParamBase, u
  if((uint16)(RealY - DestY) > DestHeight)
   return;
 
- SourceX = (int32)mx << 6;
- SourceY = (int32)my << 6;
+ SourceX = (uint32)(int32)mx << 6;
+ SourceY = (uint32)(int32)my << 6;
 
  if(DestX & 0x8000)
  {
@@ -370,7 +371,7 @@ void VIP_DrawBlock(uint8 block_no, uint8 *fb_l, uint8 *fb_r)
   uint32 scy = (world_ptr[0] >> 8) & 3;
   uint32 scx = (world_ptr[0] >> 10) & 3;
   uint32 bgm = (world_ptr[0] >> 12) & 3;
-  bool lron[2] =  { (bool)(world_ptr[0] & 0x8000), (bool)(world_ptr[0] & 0x4000) };
+  bool lron[2];
 
   uint16 gx = sign_11_to_s16(world_ptr[1]);
   uint16 gp = ParallaxDisabled ? 0 : sign_9_to_s16(world_ptr[2]);
@@ -395,9 +396,15 @@ void VIP_DrawBlock(uint8 block_no, uint8 *fb_l, uint8 *fb_r)
   if(end)
    break;
 
+  lron[0] = (bool)(world_ptr[0] & 0x8000);
+  lron[1] = (bool)(world_ptr[0] & 0x4000);
+
   for(y = 0; y < 8; y++)
   {
-   uint8 *fb[2] = { &fb_l[y * 512], &fb_r[y * 512] };
+   uint8 *fb[2];
+
+   fb[0] = &fb_l[y * 512];
+   fb[1] = &fb_r[y * 512];
 
    if(bgm == BGM_OBJ)
     DrawOBJ(fb, (block_no * 8) + y, lron);
