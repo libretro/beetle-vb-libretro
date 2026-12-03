@@ -961,7 +961,7 @@ static void CopyFBColumnToTarget_Anaglyph(void)
       CopyFBColumnToTarget_Anaglyph_BASE(DisplayActive, 1);
 }
 
-static uint32 AnaSlowBuf[384][224];
+static uint8 AnaSlowBuf[384][224];
 
 static INLINE void CopyFBColumnToTarget_AnaglyphSlow_BASE(const bool DisplayActive_arg, const int lr)
 {
@@ -970,7 +970,7 @@ static INLINE void CopyFBColumnToTarget_AnaglyphSlow_BASE(const bool DisplayActi
 
    if(!lr)
    {
-      uint32 *target = AnaSlowBuf[Column];
+      uint8 *target = AnaSlowBuf[Column];
 
       if (DisplayActive_arg)
       {
@@ -1004,7 +1004,7 @@ static INLINE void CopyFBColumnToTarget_AnaglyphSlow_BASE(const bool DisplayActi
    {
       int y;
       vb_pixel       *target = VB_SURFACE_PIXELS(surface) + Column;
-      const uint32 *left_src = AnaSlowBuf[Column];
+      const uint8  *left_src = AnaSlowBuf[Column];
       const int32    pitchinpix = surface->pitchinpix;
 
       for(y = 56; y; y--)
@@ -1276,6 +1276,210 @@ static void CopyFBColumnToTarget_HLI(void)
       CopyFBColumnToTarget_HLI_BASE(DisplayActive, 1, 1 ^ VB3DReverse);
 }
 
+/* Instant display: both eyes of a frame converted at once, row by row, so the
+ * surface is written in sequence instead of one column at a time. Each eye's
+ * 4-column groups get the brightness the column table gives them, walked in
+ * the order the per-column path used. */
+static uint32 InstantCLUT[2][96][4];
+
+static void CopyFBEyeInstant(int lr, vb_pixel *base, int32 row_step, uint32 rows_per_line,
+      int32 col_step, uint32 cols_per_pixel)
+{
+   const uint8 *fb_source = FB[DisplayFB][lr];
+   int32 yb, c;
+
+   if(rows_per_line == 1 && cols_per_pixel == 1)
+   {
+      for(yb = 0; yb < 56; yb++)
+      {
+         vb_pixel *row = base + (yb * 4) * row_step;
+
+         for(c = 0; c < 384; c++)
+         {
+            const uint32 *clut = InstantCLUT[lr][c >> 2];
+            uint32 source_bits = fb_source[64 * c + yb];
+            vb_pixel *t        = row + c * col_step;
+
+            t[0]            = (vb_pixel)clut[source_bits & 3];
+            t[row_step]     = (vb_pixel)clut[(source_bits >> 2) & 3];
+            t[row_step * 2] = (vb_pixel)clut[(source_bits >> 4) & 3];
+            t[row_step * 3] = (vb_pixel)clut[(source_bits >> 6) & 3];
+         }
+      }
+      return;
+   }
+
+   for(yb = 0; yb < 56; yb++)
+   {
+      for(c = 0; c < 384; c++)
+      {
+         const uint32 *clut = InstantCLUT[lr][c >> 2];
+         uint32 source_bits = fb_source[64 * c + yb];
+         vb_pixel *t        = base + (yb * 4 * rows_per_line) * row_step + c * col_step;
+         int k;
+
+         for(k = 0; k < 4; k++)
+         {
+            vb_pixel v = (vb_pixel)clut[source_bits & 3];
+            uint32 pr, pc;
+
+            for(pr = 0; pr < rows_per_line; pr++)
+            {
+               for(pc = 0; pc < cols_per_pixel; pc++)
+                  t[pc * 2] = v;
+               t += row_step;
+            }
+            source_bits >>= 2;
+         }
+      }
+   }
+}
+
+static void CopyFBToTargetInstant(void)
+{
+   const int32 pitch = surface->pitchinpix;
+   vb_pixel *pixels  = VB_SURFACE_PIXELS(surface);
+   uint8 save_Repeat = Repeat;
+   int lr, g;
+
+   if(VB3DMode == VB3DMODE_CSCOPE)
+   {
+      /* CScope already writes each column contiguously. */
+      int32 save_DisplayRegion = DisplayRegion;
+      int32 save_Column        = Column;
+
+      for(lr = 0; lr < 2; lr++)
+      {
+         DisplayRegion = lr << 1;
+         for(Column = 0; Column < 384; Column++)
+         {
+            if(!(Column & 3))
+            {
+               uint16 ctdata = VIP_MA16R16(DRAM, 0x1DFFE - ((Column >> 2) * 2) - (lr ? 0 : 0x200));
+
+               if((ctdata >> 8) != Repeat)
+               {
+                  Repeat = ctdata >> 8;
+                  RecalcBrightnessCache();
+               }
+            }
+            CopyFBColumnToTarget();
+         }
+      }
+      DisplayRegion = save_DisplayRegion;
+      Column        = save_Column;
+      Repeat        = save_Repeat;
+      RecalcBrightnessCache();
+      return;
+   }
+
+   /* Display off writes 0 where the image would go (slow anaglyph: the
+    * colour of two black eyes). */
+   if(!DisplayActive)
+      memset(InstantCLUT, 0, sizeof(InstantCLUT));
+   else
+   {
+      for(lr = 0; lr < 2; lr++)
+      {
+         for(g = 0; g < 96; g++)
+         {
+            uint16 ctdata = VIP_MA16R16(DRAM, 0x1DFFE - (g * 2) - (lr ? 0 : 0x200));
+            int i;
+
+            if((ctdata >> 8) != Repeat)
+            {
+               Repeat = ctdata >> 8;
+               RecalcBrightnessCache();
+            }
+
+            for(i = 0; i < 4; i++)
+            {
+               switch(VB3DMode)
+               {
+                  case VB3DMODE_VLI:
+                  case VB3DMODE_HLI:
+                     InstantCLUT[lr][g][i] = BrightCLUT[0][i];
+                     break;
+                  default:
+                     if(CopyFBColumnToTarget == CopyFBColumnToTarget_AnaglyphSlow)
+                        InstantCLUT[lr][g][i] = BrightnessCache[i];
+                     else
+                        InstantCLUT[lr][g][i] = BrightCLUT[lr][i];
+                     break;
+               }
+            }
+         }
+      }
+      Repeat = save_Repeat;
+      RecalcBrightnessCache();
+   }
+
+   switch(VB3DMode)
+   {
+      case VB3DMODE_SIDEBYSIDE:
+         for(lr = 0; lr < 2; lr++)
+            CopyFBEyeInstant(lr, pixels + (((lr ^ VB3DReverse) & 1) ? (384 + VBSBS_Separation) : 0),
+                  pitch, 1, 1, 1);
+         break;
+
+      case VB3DMODE_VLI:
+         for(lr = 0; lr < 2; lr++)
+            CopyFBEyeInstant(lr, pixels + ((lr ^ VB3DReverse) & 1), pitch, 1, 2 * VBPrescale, VBPrescale);
+         break;
+
+      case VB3DMODE_HLI:
+         for(lr = 0; lr < 2; lr++)
+            CopyFBEyeInstant(lr, pixels + ((lr ^ VB3DReverse) & 1) * pitch, pitch * 2, VBPrescale, 1, 1);
+         break;
+
+      default:
+      {
+         /* Anaglyph: both eyes combined in one pass. */
+         const uint8 *fb_l = FB[DisplayFB][0];
+         const uint8 *fb_r = FB[DisplayFB][1];
+         const bool slow   = (CopyFBColumnToTarget == CopyFBColumnToTarget_AnaglyphSlow);
+         int32 yb, c;
+
+         for(yb = 0; yb < 56; yb++)
+         {
+            vb_pixel *row = pixels + (yb * 4) * pitch;
+
+            for(c = 0; c < 384; c++)
+            {
+               const uint32 *cl = InstantCLUT[0][c >> 2];
+               const uint32 *cr = InstantCLUT[1][c >> 2];
+               uint32 bl        = fb_l[64 * c + yb];
+               uint32 br        = fb_r[64 * c + yb];
+               vb_pixel *t      = row + c;
+               int k;
+
+               if(slow)
+               {
+                  for(k = 0; k < 4; k++)
+                  {
+                     *t  = (vb_pixel)AnaSlowColorLUT[cl[bl & 3]][cr[br & 3]];
+                     bl >>= 2;
+                     br >>= 2;
+                     t   += pitch;
+                  }
+               }
+               else
+               {
+                  for(k = 0; k < 4; k++)
+                  {
+                     *t  = (vb_pixel)(cl[bl & 3] | cr[br & 3]);
+                     bl >>= 2;
+                     br >>= 2;
+                     t   += pitch;
+                  }
+               }
+            }
+         }
+         break;
+      }
+   }
+}
+
 v810_timestamp_t MDFN_FASTCALL VIP_Update(const v810_timestamp_t timestamp)
 {
    int32 clocks = timestamp - last_ts;
@@ -1411,37 +1615,7 @@ v810_timestamp_t MDFN_FASTCALL VIP_Update(const v810_timestamp_t timestamp)
                }
 
                if(!skip && InstantDisplayHack)
-               {
-                  int lr;
-                  /* Ugly kludge, fix in the future. */
-                  int32 save_DisplayRegion = DisplayRegion;
-                  int32 save_Column = Column;
-                  uint8 save_Repeat = Repeat;
-
-                  for(lr = 0; lr < 2; lr++)
-                  {
-                     DisplayRegion = lr << 1;
-                     for(Column = 0; Column < 384; Column++)
-                     {
-                        if(!(Column & 3))
-                        {
-                           uint16 ctdata = VIP_MA16R16(DRAM, 0x1DFFE - ((Column >> 2) * 2) - (lr ? 0 : 0x200));
-
-                           if((ctdata >> 8) != Repeat)
-                           {
-                              Repeat = ctdata >> 8;
-                              RecalcBrightnessCache();
-                           }
-                        }
-
-                        CopyFBColumnToTarget();
-                     }
-                  }
-                  DisplayRegion = save_DisplayRegion;
-                  Column = save_Column;
-                  Repeat = save_Repeat;
-                  RecalcBrightnessCache();
-               }
+                  CopyFBToTargetInstant();
 
                VB_ExitLoop();
             }
