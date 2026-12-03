@@ -21,6 +21,10 @@ typedef struct
    uint32_t loc;
    uint32_t len;
    uint32_t malloced;
+   /* Caller's buffer of malloced bytes, never reallocated: writes past it
+    * are dropped but still counted in len. With data NULL only len is
+    * counted. */
+   uint32_t fixed;
 } StateMem;
 
 typedef struct

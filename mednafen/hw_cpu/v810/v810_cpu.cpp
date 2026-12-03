@@ -289,6 +289,8 @@ void V810::Reset()
    in_bstr = false;
    have_src_cache = false;
    have_dst_cache = false;
+   src_cache = 0;
+   dst_cache = 0;
 
    RecalcIPendingCache();
 }
@@ -302,6 +304,9 @@ bool V810::Init(V810_Emu_Mode mode, bool vb_mode)
    in_bstr_to = 0;
    have_src_cache = false;
    have_dst_cache = false;
+   /* Saved in states, so never left uninitialized. */
+   src_cache = 0;
+   dst_cache = 0;
 
    if(mode == V810_EMU_MODE_FAST)
    {

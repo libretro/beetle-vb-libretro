@@ -1502,6 +1502,7 @@ void retro_set_video_refresh(retro_video_refresh_t cb)
    video_cb = cb;
 }
 
+/* Measures without writing anything. */
 size_t retro_serialize_size(void)
 {
    StateMem st;
@@ -1510,35 +1511,30 @@ size_t retro_serialize_size(void)
    st.loc            = 0;
    st.len            = 0;
    st.malloced       = 0;
+   st.fixed          = 1;
 
    if (!MDFNSS_SaveSM(&st, 0, 0, NULL, NULL, NULL))
       return 0;
 
-   free(st.data);
    return st.len;
 }
 
+/* Writes straight into the frontend's buffer; fails if the state does not
+ * fit. */
 bool retro_serialize(void *data, size_t size)
 {
    StateMem st;
-   bool ret          = false;
-   uint8_t *_dat     = (uint8_t*)malloc(size);
 
-   if (!_dat)
-      return false;
-
-   /* Mednafen can realloc the buffer so we need to ensure this is safe. */
-   st.data           = _dat;
+   st.data           = (uint8_t*)data;
    st.loc            = 0;
    st.len            = 0;
    st.malloced       = size;
+   st.fixed          = 1;
 
-   ret = MDFNSS_SaveSM(&st, 0, 0, NULL, NULL, NULL);
+   if (!MDFNSS_SaveSM(&st, 0, 0, NULL, NULL, NULL))
+      return false;
 
-   memcpy(data, st.data, size);
-   free(st.data);
-
-   return ret;
+   return st.len <= size;
 }
 
 bool retro_unserialize(const void *data, size_t size)
@@ -1549,6 +1545,7 @@ bool retro_unserialize(const void *data, size_t size)
    st.loc            = 0;
    st.len            = size;
    st.malloced       = 0;
+   st.fixed          = 1;
 
    return MDFNSS_LoadSM(&st, 0, 0);
 }

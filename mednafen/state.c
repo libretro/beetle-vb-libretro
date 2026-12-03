@@ -139,7 +139,7 @@ static int32_t smem_read(StateMem *st, void *buffer, uint32_t len)
 
 static int32_t smem_write(StateMem *st, void *buffer, uint32_t len)
 {
-   if ((len + st->loc) > st->malloced)
+   if ((len + st->loc) > st->malloced && !st->fixed)
    {
       uint32_t newsize = (st->malloced >= 32768) ? st->malloced : 32768;
 
@@ -148,7 +148,8 @@ static int32_t smem_write(StateMem *st, void *buffer, uint32_t len)
       st->data = (uint8_t *)realloc(st->data, newsize);
       st->malloced = newsize;
    }
-   memcpy(st->data + st->loc, buffer, len);
+   if (st->data && (len + st->loc) <= st->malloced)
+      memcpy(st->data + st->loc, buffer, len);
    st->loc += len;
 
    if (st->loc > st->len)
@@ -200,7 +201,7 @@ static int smem_read32le(StateMem *st, uint32_t *b)
 
 static bool SubWrite(StateMem *st, SFORMAT *sf)
 {
-   while(sf->size || sf->name)	// Size can sometimes be zero, so also check for the text name.  These two should both be zero only at the end of a struct.
+   while(sf->size || sf->name)	/* Size can sometimes be zero, so also check for the text name.  These two should both be zero only at the end of a struct. */
    {
       int32_t bytesize;
       char nameo[1 + 256];
@@ -242,8 +243,8 @@ static bool SubWrite(StateMem *st, SFORMAT *sf)
          FlipByteOrder((uint8_t*)sf->v, bytesize);
 #endif
 
-      // Special case for the evil bool type, to convert bool to 1-byte elements.
-      // Don't do it if we're only saving the raw data.
+      /* Special case for the evil bool type, to convert bool to 1-byte elements. */
+      /* Don't do it if we're only saving the raw data. */
       if(sf->flags & MDFNSTATE_BOOL)
       {
          int32_t bool_monster;
@@ -290,7 +291,7 @@ static int WriteStateChunk(StateMem *st, const char *sname, SFORMAT *sf)
 
    smem_write(st, sname_tmp, 32);
 
-   smem_write32le(st, 0);                // We'll come back and write this later.
+   smem_write32le(st, 0);                /* We'll come back and write this later. */
 
    data_start_pos = st->loc;
 
@@ -425,7 +426,7 @@ static int MDFNSS_StateAction_internal(StateMem *st,
 
          total += tmp_size + 32 + 4;
 
-         // Yay, we found the section
+         /* Yay, we found the section */
          if(!strncmp(sname, section->name, 32))
          {
             if(!ReadStateChunk(st, section->sf, tmp_size))
@@ -443,7 +444,7 @@ static int MDFNSS_StateAction_internal(StateMem *st,
       if(smem_seek(st, -total, SSEEK_CUR) < 0)
          return 0;
 
-      if(!found && !section->optional) // Not found.  We are sad!
+      if(!found && !section->optional) /* Not found.  We are sad! */
          return 0;
    }
    else

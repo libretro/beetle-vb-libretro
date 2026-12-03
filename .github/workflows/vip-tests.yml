@@ -1,4 +1,4 @@
-name: VIP regression tests
+name: Regression tests
 
 on:
   push:
@@ -18,21 +18,34 @@ jobs:
           make -C tests clean
           make -C tests check CFLAGS="-O1 -g -fsanitize=address,undefined -fno-sanitize-recover=all -fno-omit-frame-pointer"
 
-      - name: C89 lane (vip.c, 16 and 32 bpp)
+      - name: C89 lane (vip.c at 16 and 32 bpp, state.c)
         run: |
+          C89="-std=c89 -ansi -pedantic -Werror=pedantic -Werror=declaration-after-statement -Wno-long-long -Wno-variadic-macros -fsyntax-only"
+          INC="-I. -Imednafen -Imednafen/include -Ilibretro-common/include"
           for bpp in "-DWANT_32BPP" "-DWANT_16BPP -DFRONTEND_SUPPORTS_RGB565"; do
-            gcc -std=c89 -ansi -pedantic -Werror=pedantic -Werror=declaration-after-statement \
-                -Wno-long-long -Wno-variadic-macros -fsyntax-only $bpp \
-                -I. -Imednafen -Imednafen/include -Ilibretro-common/include mednafen/vb/vip.c
+            gcc $C89 $bpp $INC mednafen/vb/vip.c
           done
+          gcc $C89 -DMEDNAFEN_VERSION_NUMERIC=931 $INC mednafen/state.c
 
-      - name: Core build (32 and 16 bpp)
+      - name: Core test (O2)
         run: |
           make -j"$(nproc)"
+          make -C tests core-check CFLAGS=-O2
+
+      - name: Core test (ASan + UBSan)
+        run: |
+          make clean
+          make -C tests clean
+          SAN="-g -fsanitize=address,undefined -fno-sanitize-recover=all -fno-omit-frame-pointer"
+          make -j"$(nproc)" CC="gcc $SAN" CXX="g++ $SAN"
+          make -C tests core-check CFLAGS="-O1 $SAN"
+
+      - name: Core build (16 bpp)
+        run: |
           make clean
           make -j"$(nproc)" NEED_BPP=16 FRONTEND_SUPPORTS_RGB565=1
 
-      - name: Frame test build (mingw-w64)
+      - name: Test builds (mingw-w64)
         run: |
           sudo apt-get update
           sudo apt-get install -y gcc-mingw-w64-x86-64
