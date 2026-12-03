@@ -98,11 +98,25 @@ static void DrawBG(uint8 *target, uint16 RealY, bool lr, uint8 bgmap_base_raw, b
   else
   {
    unsigned int char_sub_x = hflip_xor ^ (SourceX & 0x7);
-   uint8 pixel = (CHR16[char_no * 8 + char_sub_y] >> (char_sub_x * 2)) & 0x3;
+   uint32 pixels = CHR16[char_no * 8 + char_sub_y];
 
-   if(pixel)
-    target[x] = GPLT_Cache[palette_selector][pixel];
-   SourceX++;
+   if(!pixels)
+   {
+    /* Fully transparent row: skip to the next character. Nothing is
+     * written, so running past final_x only ends the loop. */
+    int32 n = 8 - (SourceX & 0x7);
+
+    x += n - 1;
+    SourceX += n;
+   }
+   else
+   {
+    uint8 pixel = (pixels >> (char_sub_x * 2)) & 0x3;
+
+    if(pixel)
+     target[x] = GPLT_Cache[palette_selector][pixel];
+    SourceX++;
+   }
   }
  }
 }
