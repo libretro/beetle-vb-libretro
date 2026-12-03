@@ -334,24 +334,49 @@ static uint16 XPCTRL;
 static uint16 SBCMP;	/* Derived from XPCTRL */
 
 static uint16 SPT[4];	/* SPT0~SPT3, 5f848~5f84e */
+
+/* Half a character row (four 2-bit pixels, one byte of CHR data) drawn in one
+ * go: PLT_RowMask is 0xFF per opaque pixel, *_Row the palette value there, both
+ * in store order and indexed [hflip][byte]. Flipped, the high byte comes first
+ * and its pixels run from bit 6 down. */
+static uint8 PLT_RowMask[2][256][4];
+
+static void Build_PLT_Row(uint8 row[2][256][4], uint8 mask[2][256][4], const uint8 *cache)
+{
+   unsigned f, b, i;
+   for(f = 0; f < 2; f++)
+      for(b = 0; b < 256; b++)
+         for(i = 0; i < 4; i++)
+         {
+            unsigned px = (b >> (f ? (6 - i * 2) : (i * 2))) & 3;
+            row[f][b][i] = px ? cache[px] : 0;
+            if(mask)
+               mask[f][b][i] = px ? 0xFF : 0;
+         }
+}
+
 static uint16 GPLT[4];
 static uint8 GPLT_Cache[4][4];
+static uint8 GPLT_Row[4][2][256][4];
 
-static INLINE void Recalc_GPLT_Cache(int which)
+static void Recalc_GPLT_Cache(int which)
 {
    unsigned i;
    for(i = 0; i < 4; i++)
       GPLT_Cache[which][i] = (GPLT[which] >> (i * 2)) & 3;
+   Build_PLT_Row(GPLT_Row[which], NULL, GPLT_Cache[which]);
 }
 
 static uint16 JPLT[4];
-static uint8 JPLT_Cache[4][4];
+static uint8 JPLT_Row[4][2][256][4];
 
-static INLINE void Recalc_JPLT_Cache(int which)
+static void Recalc_JPLT_Cache(int which)
 {
+   uint8 cache[4];
    unsigned i;
    for(i = 0; i < 4; i++)
-      JPLT_Cache[which][i] = (JPLT[which] >> (i * 2)) & 3;
+      cache[i] = (JPLT[which] >> (i * 2)) & 3;
+   Build_PLT_Row(JPLT_Row[which], NULL, cache);
 }
 
 
@@ -394,6 +419,12 @@ bool VIP_Init(void)
    VBSBS_Separation = 0;
 
    VidSettingsDirty = true;
+
+   {
+      static const uint8 opaque[4] = { 0, 0xFF, 0xFF, 0xFF };
+      uint8 scratch[2][256][4];
+      Build_PLT_Row(scratch, PLT_RowMask, opaque);
+   }
 
    return(true);
 }

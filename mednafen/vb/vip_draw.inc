@@ -3,6 +3,25 @@
 #define BGM_AFFINE	0x2
 #define BGM_OBJ		0x3
 
+/* Draws one 8-pixel character row; transparent pixels keep what is there. */
+static INLINE void DrawCharRow(uint8 *target, uint8 row[2][256][4], uint32 pixels, unsigned hflip)
+{
+   uint32 a  = hflip ? (pixels >> 8) : (pixels & 0xFF);
+   uint32 b  = hflip ? (pixels & 0xFF) : (pixels >> 8);
+   uint32 t0, t1, v0, v1, m0, m1;
+
+   memcpy(&t0, target, 4);
+   memcpy(&t1, target + 4, 4);
+   memcpy(&v0, row[hflip][a], 4);
+   memcpy(&v1, row[hflip][b], 4);
+   memcpy(&m0, PLT_RowMask[hflip][a], 4);
+   memcpy(&m1, PLT_RowMask[hflip][b], 4);
+   t0 = (t0 & ~m0) | v0;
+   t1 = (t1 & ~m1) | v1;
+   memcpy(target, &t0, 4);
+   memcpy(target + 4, &t1, 4);
+}
+
 
 static void DrawBG(uint8 *target, uint16 RealY, bool lr, uint8 bgmap_base_raw, bool overplane, uint16 overplane_char, uint32 SourceX, uint32 SourceY, uint32 scx, uint32 scy, uint16 DestX, uint16 DestY, uint16 DestWidth, uint16 DestHeight)
 {
@@ -70,28 +89,8 @@ static void DrawBG(uint8 *target, uint16 RealY, bool lr, uint8 bgmap_base_raw, b
   {
    uint32 pixels = CHR16[char_no * 8 + char_sub_y];
 
-   if(bgsc & 0x2000)
-   {
-    if((pixels >> 14) & 3) target[0 + x] = GPLT_Cache[palette_selector][(pixels >> 14) & 3];
-    if((pixels >> 12) & 3) target[1 + x] = GPLT_Cache[palette_selector][(pixels >> 12) & 3];
-    if((pixels >> 10) & 3) target[2 + x] = GPLT_Cache[palette_selector][(pixels >> 10) & 3];
-    if((pixels >> 8) & 3) target[3 + x] = GPLT_Cache[palette_selector][(pixels >> 8) & 3];
-    if((pixels >> 6) & 3) target[4 + x] = GPLT_Cache[palette_selector][(pixels >> 6) & 3];
-    if((pixels >> 4) & 3) target[5 + x] = GPLT_Cache[palette_selector][(pixels >> 4) & 3];
-    if((pixels >> 2) & 3) target[6 + x] = GPLT_Cache[palette_selector][(pixels >> 2) & 3];
-    if((pixels >> 0) & 3) target[7 + x] = GPLT_Cache[palette_selector][(pixels >> 0) & 3];
-   } 
-   else
-   {
-    if((pixels >> 0) & 3) target[0 + x] = GPLT_Cache[palette_selector][(pixels >> 0) & 3];
-    if((pixels >> 2) & 3) target[1 + x] = GPLT_Cache[palette_selector][(pixels >> 2) & 3];
-    if((pixels >> 4) & 3) target[2 + x] = GPLT_Cache[palette_selector][(pixels >> 4) & 3];
-    if((pixels >> 6) & 3) target[3 + x] = GPLT_Cache[palette_selector][(pixels >> 6) & 3];
-    if((pixels >> 8) & 3) target[4 + x] = GPLT_Cache[palette_selector][(pixels >> 8) & 3];
-    if((pixels >> 10) & 3) target[5 + x] = GPLT_Cache[palette_selector][(pixels >> 10) & 3];
-    if((pixels >> 12) & 3) target[6 + x] = GPLT_Cache[palette_selector][(pixels >> 12) & 3];
-    if((pixels >> 14) & 3) target[7 + x] = GPLT_Cache[palette_selector][(pixels >> 14) & 3];
-   }
+   if(pixels)
+    DrawCharRow(target + x, GPLT_Row[palette_selector], pixels, (bgsc >> 13) & 1);
 
    x += 7;
    SourceX += 8;
@@ -303,47 +302,19 @@ static void DrawOBJ(uint8 *fb[2], uint16 Y, bool lron[2])
   char_no = oam_ptr[3] & 0x7FF;
   pixels_save = CHR16[char_no * 8 + char_sub_y];
 
+  if(!pixels_save)
+   continue;
+
   for(lr = 0; lr < 2; lr++)
   {
-   uint32 pixels;
    int32 x;
    if(!(jlron[lr] & lron[lr]))
     continue;
 
-   pixels = pixels_save;
    x = sign_x_to_s32(10, (jx + (lr ? jp : -jp))); /* It may actually be 9, TODO? */
 
    if(x >= -7 && x < 384)	/* Make sure we always keep the pitch of our 384x8 buffer large enough(with padding before and after the visible space) */
-   {
-    uint8 *target = &fb[lr][x];
-
-    if(oam_ptr[3] & 0x2000)
-    {
-     int meow;
-     target += 7;
-
-     for(meow = 8; meow; meow--)
-     {
-      if(pixels & 3)
-       *target = JPLT_Cache[palette_selector][pixels & 3];
-      target--;
-      pixels >>= 2;
-     }
-    }
-    else
-    {
-     int meow;
-     for(meow = 8; meow; meow--)
-     {
-      if(pixels & 3)
-       *target = JPLT_Cache[palette_selector][pixels & 3];
-      target++;
-      pixels >>= 2;
-     }
-    }
-
-   }
-
+    DrawCharRow(&fb[lr][x], JPLT_Row[palette_selector], pixels_save, (oam_ptr[3] >> 13) & 1);
   }
  } while( (oam = (oam - 1) & 1023) != end_oam);
 
