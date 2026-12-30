@@ -515,6 +515,9 @@ static INLINE uint16 ReadRegister(int32 timestamp, uint32 A)
          if(!(DisplayRegion & 1))	/* FIXME? (Had to do it this way for Galactic Pinball...) */
 #endif
          ret |= 1 << 6;
+         /* FCLK: high until the left image has been shown, low through the right. */
+         if(!(DisplayRegion & 2))
+            ret |= 1 << 7;
          break;
 
          /* Note: Upper bits of BRTA, BRTB, BRTC, and REST(?) are 0 when read(on real hardware) */
