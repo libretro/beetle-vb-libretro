@@ -929,6 +929,7 @@
 
             ADDCLOCK(1);
 	    Halted = HALT_HALT;
+	    CHECK_HALTED();
 	END_OP();
 
 	BEGIN_OP(TRAP);
