@@ -6,7 +6,7 @@
  * hashes every video frame and periodic save states. The hashes must match
  * core_test.txt exactly. Also checks retro_serialize: an exact-size buffer
  * succeeds, one byte short fails, and restoring a state replays the same
- * frames.
+ * frames and sound.
  *
  *   core_test <core .so/.dll> <golden file>    check
  *   core_test <core .so/.dll> --print          print hashes */
@@ -34,6 +34,7 @@
 
 static const char *cpu_mode;
 static uint32_t video_hash;
+static uint32_t audio_hash;
 
 static uint32_t fnv(uint32_t h, const void *p, size_t n)
 {
@@ -106,7 +107,11 @@ static void video_cb(const void *data, unsigned w, unsigned h, size_t pitch)
 }
 
 static void audio_cb(int16_t l, int16_t r) { (void)l; (void)r; }
-static size_t audio_batch_cb(const int16_t *d, size_t n) { (void)d; return n; }
+static size_t audio_batch_cb(const int16_t *d, size_t n)
+{
+   audio_hash = fnv(audio_hash, d, n * 2 * sizeof(*d));
+   return n;
+}
 static void input_poll_cb(void) { }
 static int16_t input_state_cb(unsigned p, unsigned d, unsigned i, unsigned id)
 {
@@ -219,6 +224,17 @@ static void make_rom(uint8_t *rom, uint32_t seed)
    op_v(STH, 0x22 - 0x800, 19, 1);
    op_v(STH, 0x42 - 0x800, 19, 1);
 
+   op_v(MOVHI, 0x0100, 0, 25);   /* r25 VSU: channel 1, one-sample pulse */
+   op_v(MOVEA, 0x003F, 0, 1);
+   op_v(STB, 0x000, 25, 1);
+   op_v(MOVEA, 0x00FF, 0, 1);    /* volume, envelope */
+   op_v(STB, 0x404, 25, 1);
+   op_v(STB, 0x410, 25, 1);
+   op_v(MOVEA, 0x0004, 0, 1);    /* frequency */
+   op_v(STB, 0x40C, 25, 1);
+   op_v(MOVEA, 0x0080, 0, 1);    /* on */
+   op_v(STB, 0x400, 25, 1);
+
    loop = asm_pc;
    op_i(MOV, 11, 12); op_ii(SHLI, 13, 12); op_i(XOR, 12, 11);
    op_i(MOV, 11, 12); op_ii(SHRI, 17, 12); op_i(XOR, 12, 11);
@@ -257,7 +273,7 @@ static int run_mode(struct core *c, const char *mode, uint32_t *out_video, uint3
    static uint8_t rom[ROM_SIZE];
    struct retro_game_info info;
    uint32_t state_hash = 2166136261u;
-   uint32_t replay_hash;
+   uint32_t replay_hash, replay_audio;
    size_t size;
    uint8_t *st, *st_short;
    int f, ok = 1;
@@ -312,19 +328,20 @@ static int run_mode(struct core *c, const char *mode, uint32_t *out_video, uint3
 
    /* Restore and replay: the same frames come out again. */
    c->serialize(st, size);
-   video_hash = 2166136261u;
+   video_hash = audio_hash = 2166136261u;
    for(f = 0; f < 10; f++)
       c->run();
-   replay_hash = video_hash;
+   replay_hash  = video_hash;
+   replay_audio = audio_hash;
    if(!c->unserialize(st, size))
    {
       printf("FAIL %s: unserialize\n", mode);
       ok = 0;
    }
-   video_hash = 2166136261u;
+   video_hash = audio_hash = 2166136261u;
    for(f = 0; f < 10; f++)
       c->run();
-   if(video_hash != replay_hash)
+   if(video_hash != replay_hash || audio_hash != replay_audio)
    {
       printf("FAIL %s: replay after unserialize differs\n", mode);
       ok = 0;

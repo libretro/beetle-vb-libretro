@@ -513,6 +513,7 @@ int VSU_StateAction(StateMem *sm, int load, int data_only)
       SFVARN(NoiseLatcherClockDivider, "NoiseLatcherClockDivider"),
       SFVARN(NoiseLatcher, "NoiseLatcher"),
       SFVARN(lfsr, "lfsr"),
+      SFARRAY32(&last_output[0][0], 6 * 2),
       SFEND
    };
 
