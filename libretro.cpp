@@ -757,6 +757,48 @@ static void Emulate(EmulateSpecStruct *espec, int16_t *sound_buf)
    IdlePollReset();	/* timestamps were rebased */
 }
 
+/* The resampler state carried between frames: a fraction of a sample and the
+ * tail of the last impulses. Optional, so older states load. */
+static int ResamplerStateAction(StateMem *sm, int load, int data_only)
+{
+   uint64 blip_offset[2];
+   int32 blip_accum[2];
+   int32 blip_tail[2][blip_buffer_extra_];
+   int y, i;
+
+   SFORMAT StateRegs[] =
+   {
+      SFARRAY64N(blip_offset, 2, "offset"),
+      SFARRAY32N(blip_accum, 2, "reader_accum"),
+      SFARRAY32N(&blip_tail[0][0], 2 * blip_buffer_extra_, "tail"),
+      SFEND
+   };
+
+   for(y = 0; y < 2; y++)
+   {
+      blip_offset[y] = sbuf[y].offset;
+      blip_accum[y]  = sbuf[y].reader_accum;
+      for(i = 0; i < blip_buffer_extra_; i++)
+         blip_tail[y][i] = sbuf[y].buffer[i];
+   }
+
+   if(!MDFNSS_StateAction(sm, load, data_only, StateRegs, "BLIP", true))
+      return 0;
+
+   if(load)
+   {
+      for(y = 0; y < 2; y++)
+      {
+         Blip_Buffer_clear(&sbuf[y], 1);
+         sbuf[y].offset       = blip_offset[y] & 0xFFFFFFFFu;
+         sbuf[y].reader_accum = blip_accum[y];
+         for(i = 0; i < blip_buffer_extra_; i++)
+            sbuf[y].buffer[i] = blip_tail[y][i];
+      }
+   }
+   return 1;
+}
+
 extern "C" int StateAction(StateMem *sm, int load, int data_only)
 {
    IdlePollReset();
@@ -781,6 +823,7 @@ extern "C" int StateAction(StateMem *sm, int load, int data_only)
    ret &= TIMER_StateAction(sm, load, data_only);
    ret &= VBINPUT_StateAction(sm, load, data_only);
    ret &= VIP_StateAction(sm, load, data_only);
+   ret &= ResamplerStateAction(sm, load, data_only);
 
    // Needed to recalculate next_*_ts since we don't bother storing their deltas in save states.
    if(load)
